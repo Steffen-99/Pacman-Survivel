@@ -26,14 +26,23 @@ export type Player = {
   angle: number;
   mouthOpen: number;
   spawnGraceTime?: number; // Time in seconds where player can pass through walls
-  moveTime?: number; // Time spent moving (for player 5 fart logic)
   stationaryTime?: number; // Time spent in the same spot
   lastX?: number;
   lastY?: number;
-  speedBoostTime?: number; // Time remaining for speed boost
+  lastAnchorX?: number;
+  lastAnchorY?: number;
+  fireTrailCooldown?: number; // Rate limit for fire trail damage
   // AI State
   stuckFrames?: number;
   avoidanceBias?: number; // -1 for left, 1 for right
+};
+
+export type FireTrail = {
+  id: number;
+  x: number;
+  y: number;
+  ownerId: number;
+  life: number;
 };
 
 export type GameMode = 'SURVIVAL' | 'INFECTION';
@@ -52,18 +61,11 @@ export type PlayerConfig = {
   };
 };
 
-export type Pellet = {
-  id: number;
-  x: number;
-  y: number;
-  isEaten: boolean;
-};
-
 export const ARENA_SIZE = 600;
 export const PLAYER_RADIUS = 12;
 export const HUNTER_RADIUS = 25;
-export const PREY_SPEED = 4.2;
-export const HUNTER_SPEED = 4.8;
+export const PREY_SPEED = 3.2;
+export const HUNTER_SPEED = 3.8;
 export const INFECTION_SPEED_BOOST = 1.2;
 export const ROUND_TIME = 60;
 export const MAX_LEVELS = 5;

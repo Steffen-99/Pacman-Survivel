@@ -11,9 +11,11 @@ import {
   Obstacle,
   GameMode,
   INFECTION_SPEED_BOOST,
-  Pellet,
-  PlayerConfig
+  PlayerConfig,
+  FireTrail
 } from '../types';
+
+import { translations, Language } from '../translations';
 
 interface GameProps {
   humanCount: number;
@@ -21,6 +23,8 @@ interface GameProps {
   level: number;
   playerConfigs: PlayerConfig[];
   onGameOver: (winnerId: number | null, sessionScores: Record<number, number>) => void;
+  language: Language;
+  isMobile: boolean;
 }
 
 const LEVEL_OBSTACLES: Record<number, Obstacle[]> = {
@@ -68,29 +72,6 @@ const LEVEL_OBSTACLES: Record<number, Obstacle[]> = {
   ]
 };
 
-const playFartSound = () => {
-  try {
-    const audioCtx = new (window.AudioContext || (window as any).webkitAudioContext)();
-    const oscillator = audioCtx.createOscillator();
-    const gainNode = audioCtx.createGain();
-
-    oscillator.type = 'sawtooth';
-    oscillator.frequency.setValueAtTime(80, audioCtx.currentTime);
-    oscillator.frequency.exponentialRampToValueAtTime(30, audioCtx.currentTime + 0.4);
-
-    gainNode.gain.setValueAtTime(0.2, audioCtx.currentTime);
-    gainNode.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.4);
-
-    oscillator.connect(gainNode);
-    gainNode.connect(audioCtx.destination);
-
-    oscillator.start();
-    oscillator.stop(audioCtx.currentTime + 0.4);
-  } catch (e) {
-    console.error("Audio error", e);
-  }
-};
-
 const playPoopSound = () => {
   try {
     const audioCtx = new (window.AudioContext || (window as any).webkitAudioContext)();
@@ -114,15 +95,25 @@ const playPoopSound = () => {
   }
 };
 
-const Game: React.FC<GameProps> = ({ humanCount, gameMode, level, playerConfigs, onGameOver }) => {
+const Game: React.FC<GameProps> = ({ 
+  humanCount, 
+  gameMode, 
+  level, 
+  playerConfigs, 
+  onGameOver,
+  language,
+  isMobile
+}) => {
+  const t = translations[language];
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const requestRef = useRef<number>(null);
   const keysPressed = useRef<Set<string>>(new Set());
+  const touchStates = useRef<Record<number, Set<string>>>({ 1: new Set(), 2: new Set(), 3: new Set(), 4: new Set() });
   
   const [countdown, setCountdown] = useState(3);
   const [gameTime, setGameTime] = useState(ROUND_TIME);
   const [isGameStarted, setIsGameStarted] = useState(false);
-  const [pellets, setPellets] = useState<Pellet[]>([]);
+  const [fireTrails, setFireTrails] = useState<FireTrail[]>([]);
   const [poopParticles, setPoopParticles] = useState<{x: number, y: number, vx: number, vy: number, life: number}[]>([]);
   const [isPooping, setIsPooping] = useState(false);
   
@@ -164,40 +155,17 @@ const Game: React.FC<GameProps> = ({ humanCount, gameMode, level, playerConfigs,
         radius: isHunter ? HUNTER_RADIUS : PLAYER_RADIUS,
         angle: isHunter ? 0 : Math.random() * Math.PI * 2,
         mouthOpen: 0,
-        spawnGraceTime: 5, // 5 seconds of phasing
-        moveTime: 0,
+        spawnGraceTime: 2, // 2 seconds of phasing
         stationaryTime: 0,
         lastX: spawns[index].x,
         lastY: spawns[index].y,
-        speedBoostTime: 0,
+        lastAnchorX: spawns[index].x,
+        lastAnchorY: spawns[index].y,
+        fireTrailCooldown: 0,
       };
     });
     return initialPlayers;
   });
-
-  // Initialize Pellets
-  useEffect(() => {
-    const newPellets: Pellet[] = [];
-    const spacing = 40;
-    let id = 0;
-    for (let x = spacing; x < ARENA_SIZE; x += spacing) {
-      for (let y = spacing; y < ARENA_SIZE; y += spacing) {
-        // Only place if not inside an obstacle
-        let inObstacle = false;
-        for (const obs of obstacles) {
-          if (x > obs.x - 5 && x < obs.x + obs.width + 5 &&
-              y > obs.y - 5 && y < obs.y + obs.height + 5) {
-            inObstacle = true;
-            break;
-          }
-        }
-        if (!inObstacle) {
-          newPellets.push({ id: id++, x, y, isEaten: false });
-        }
-      }
-    }
-    setPellets(newPellets);
-  }, [level]);
 
   useEffect(() => { playersRef.current = players; }, [players]);
 
@@ -222,20 +190,22 @@ const Game: React.FC<GameProps> = ({ humanCount, gameMode, level, playerConfigs,
               nextP.spawnGraceTime -= 1;
             }
 
-            // Stationary penalty logic
+            // Stationary penalty logic (Box detection)
             if (nextP.isAlive) {
-              // Check if position is roughly the same (using a small threshold for floating point)
-              const isStationary = Math.abs(nextP.x - (nextP.lastX ?? nextP.x)) < 0.1 && 
-                                  Math.abs(nextP.y - (nextP.lastY ?? nextP.y)) < 0.1;
+              const BOX_SIZE = 40;
+              const isInBox = Math.abs(nextP.x - (nextP.lastAnchorX ?? nextP.x)) < BOX_SIZE / 2 && 
+                              Math.abs(nextP.y - (nextP.lastAnchorY ?? nextP.y)) < BOX_SIZE / 2;
               
-              if (isStationary) {
+              if (isInBox) {
                 nextP.stationaryTime = (nextP.stationaryTime ?? 0) + 1;
-                if (nextP.stationaryTime >= 3) {
+                // If standing for more than 1 second, deduct 1 point every second
+                if (nextP.stationaryTime > 1) {
                   nextP.score = Math.max(0, nextP.score - 1);
-                  nextP.stationaryTime = 0;
                 }
               } else {
                 nextP.stationaryTime = 0;
+                nextP.lastAnchorX = nextP.x;
+                nextP.lastAnchorY = nextP.y;
               }
               nextP.lastX = nextP.x;
               nextP.lastY = nextP.y;
@@ -324,12 +294,6 @@ const Game: React.FC<GameProps> = ({ humanCount, gameMode, level, playerConfigs,
         let baseSpeed = player.role === 'HUNTER' ? HUNTER_SPEED : PREY_SPEED;
         // Infection mode is faster
         if (gameMode === 'INFECTION') baseSpeed *= INFECTION_SPEED_BOOST;
-        
-        // Speed boost from pellets
-        if ((player.speedBoostTime || 0) > 0) {
-          baseSpeed += 3; // Boost speed
-          player.speedBoostTime = Math.max(0, (player.speedBoostTime || 0) - (1/60));
-        }
 
         const speed = baseSpeed * timeScale;
         let dx = 0;
@@ -348,7 +312,7 @@ const Game: React.FC<GameProps> = ({ humanCount, gameMode, level, playerConfigs,
           const corner = corners[Math.floor(Math.random() * corners.length)];
           player.x = corner.x;
           player.y = corner.y;
-          player.spawnGraceTime = 5;
+          player.spawnGraceTime = 2;
         }
 
         if (player.isAI) {
@@ -455,27 +419,18 @@ const Game: React.FC<GameProps> = ({ humanCount, gameMode, level, playerConfigs,
           }
         } else {
           const config = playerConfigs[idx];
-          if (keysPressed.current.has(config.keys.up.toLowerCase())) dy -= speed;
-          if (keysPressed.current.has(config.keys.down.toLowerCase())) dy += speed;
-          if (keysPressed.current.has(config.keys.left.toLowerCase())) dx -= speed;
-          if (keysPressed.current.has(config.keys.right.toLowerCase())) dx += speed;
+          const pTouch = touchStates.current[player.id] || new Set();
+          
+          if (keysPressed.current.has(config.keys.up.toLowerCase()) || pTouch.has('up')) dy -= speed;
+          if (keysPressed.current.has(config.keys.down.toLowerCase()) || pTouch.has('down')) dy += speed;
+          if (keysPressed.current.has(config.keys.left.toLowerCase()) || pTouch.has('left')) dx -= speed;
+          if (keysPressed.current.has(config.keys.right.toLowerCase()) || pTouch.has('right')) dx += speed;
           if (dx !== 0 || dy !== 0) player.angle = Math.atan2(dy, dx);
         }
 
         // Apply movement with wall collision
         const nextX = player.x + dx;
         const nextY = player.y + dy;
-
-        // Player 5 fart logic
-        if (player.id === 5 && (dx !== 0 || dy !== 0)) {
-          player.moveTime = (player.moveTime || 0) + (1/60);
-          if (player.moveTime >= 5) {
-            playFartSound();
-            player.moveTime = 0;
-          }
-        } else if (player.id === 5) {
-          player.moveTime = 0;
-        }
 
         // Phasing rule: skip wall collision if grace time > 0
         let moved = false;
@@ -500,9 +455,34 @@ const Game: React.FC<GameProps> = ({ humanCount, gameMode, level, playerConfigs,
 
         if (player.role === 'HUNTER') {
           player.mouthOpen = (Math.sin(Date.now() / 100) + 1) / 2;
+          
+          // Leave fire trail after 30 seconds
+          const elapsed = ROUND_TIME - gameTimeRef.current;
+          if (elapsed >= 30 && Math.random() < 0.2) {
+            setFireTrails(prev => [
+              ...prev, 
+              { id: Date.now() + Math.random(), x: player.x, y: player.y, ownerId: player.id, life: 1.0 }
+            ]);
+          }
         }
 
         if (player.role === 'PREY') {
+          // Check fire trail collision
+          if ((player.fireTrailCooldown || 0) <= 0) {
+            fireTrails.forEach(trail => {
+              const dist = Math.sqrt((player.x - trail.x) ** 2 + (player.y - trail.y) ** 2);
+              if (dist < player.radius + 10) {
+                player.score = Math.max(0, player.score - 10);
+                player.fireTrailCooldown = 2; // 2 second cooldown
+                
+                // Hunter gets 5 points
+                const hunter = newPlayers.find(p => p.id === trail.ownerId);
+                if (hunter) hunter.score += 5;
+              }
+            });
+          } else {
+            player.fireTrailCooldown = Math.max(0, player.fireTrailCooldown - (1/60));
+          }
           // Check collision with ANY hunter
           hunters.forEach(h => {
             const dist = Math.sqrt((player.x - h.x) ** 2 + (player.y - h.y) ** 2);
@@ -516,7 +496,7 @@ const Game: React.FC<GameProps> = ({ humanCount, gameMode, level, playerConfigs,
                 // Infection: Join the team!
                 player.role = 'HUNTER';
                 player.radius = HUNTER_RADIUS;
-                player.spawnGraceTime = 5; // Ghost mode for 5 seconds
+                player.spawnGraceTime = 2; // Ghost mode for 2 seconds
                 
                 // Infector gets points
                 const infector = newPlayers.find(p => p.id === h.id);
@@ -532,23 +512,6 @@ const Game: React.FC<GameProps> = ({ humanCount, gameMode, level, playerConfigs,
             }
           });
         }
-
-        // Pellet collision
-        setPellets(prevPellets => {
-          let changed = false;
-          const nextPellets = prevPellets.map(pellet => {
-            if (!pellet.isEaten) {
-              const dist = Math.sqrt((player.x - pellet.x) ** 2 + (player.y - pellet.y) ** 2);
-              if (dist < player.radius + 5) {
-                player.speedBoostTime = 1; // 1 second boost
-                changed = true;
-                return { ...pellet, isEaten: true };
-              }
-            }
-            return pellet;
-          });
-          return changed ? nextPellets : prevPellets;
-        });
       });
 
       const alivePrey = newPlayers.filter(p => p.role === 'PREY' && p.isAlive);
@@ -587,6 +550,9 @@ const Game: React.FC<GameProps> = ({ humanCount, gameMode, level, playerConfigs,
         }
       }
 
+      // Update fire trails
+      setFireTrails(prev => prev.map(t => ({ ...t, life: t.life - 0.005 })).filter(t => t.life > 0));
+
       return newPlayers;
     });
   };
@@ -616,14 +582,17 @@ const Game: React.FC<GameProps> = ({ humanCount, gameMode, level, playerConfigs,
     ctx.lineWidth = 4;
     ctx.strokeRect(0, 0, ARENA_SIZE, ARENA_SIZE);
 
-    // Pellets
-    ctx.fillStyle = '#facc15';
-    pellets.forEach(pellet => {
-      if (!pellet.isEaten) {
-        ctx.beginPath();
-        ctx.arc(pellet.x, pellet.y, 3, 0, Math.PI * 2);
-        ctx.fill();
-      }
+    // Fire Trails
+    fireTrails.forEach(trail => {
+      ctx.fillStyle = `rgba(255, 69, 0, ${trail.life * 0.6})`;
+      ctx.beginPath();
+      ctx.arc(trail.x, trail.y, 15 * trail.life, 0, Math.PI * 2);
+      ctx.fill();
+      // Inner glow
+      ctx.fillStyle = `rgba(255, 165, 0, ${trail.life * 0.8})`;
+      ctx.beginPath();
+      ctx.arc(trail.x, trail.y, 8 * trail.life, 0, Math.PI * 2);
+      ctx.fill();
     });
 
     // Poop Particles
@@ -682,7 +651,7 @@ const Game: React.FC<GameProps> = ({ humanCount, gameMode, level, playerConfigs,
       ctx.font = 'bold 12px sans-serif';
       ctx.textAlign = 'center';
       const label = player.isAI ? `AI ${player.id}` : `P${player.id}`;
-      ctx.fillText(player.role === 'HUNTER' ? `HUNTER` : label, player.x, player.y - player.radius - 12);
+      ctx.fillText(player.role === 'HUNTER' ? t.hunter : label, player.x, player.y - player.radius - 12);
       
       // Score tag
       ctx.fillStyle = 'rgba(255, 255, 255, 0.5)';
@@ -711,9 +680,9 @@ const Game: React.FC<GameProps> = ({ humanCount, gameMode, level, playerConfigs,
       ctx.fillStyle = '#654321';
       ctx.font = 'bold 48px sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText("OH NO! PIGMAN FAILED!", ARENA_SIZE / 2, ARENA_SIZE / 2 - 50);
+      ctx.fillText(t.pigmanFailed, ARENA_SIZE / 2, ARENA_SIZE / 2 - 50);
       ctx.font = 'bold 24px sans-serif';
-      ctx.fillText("HE'S SO EMBARRASSED HE'S POOPING!", ARENA_SIZE / 2, ARENA_SIZE / 2);
+      ctx.fillText(t.pigmanEmbarrassed, ARENA_SIZE / 2, ARENA_SIZE / 2);
     }
   };
 
@@ -733,11 +702,64 @@ const Game: React.FC<GameProps> = ({ humanCount, gameMode, level, playerConfigs,
     return () => { if (requestRef.current) cancelAnimationFrame(requestRef.current); };
   }, []);
 
+  const handleTouch = (playerId: number, dir: string, active: boolean) => {
+    if (active) {
+      touchStates.current[playerId].add(dir);
+    } else {
+      touchStates.current[playerId].delete(dir);
+    }
+  };
+
   return (
     <div className="flex flex-col items-center gap-6">
       <div className="relative bg-black rounded-3xl overflow-hidden shadow-[0_0_80px_rgba(0,0,0,0.8)] border-[12px] border-zinc-900">
         <canvas ref={canvasRef} width={ARENA_SIZE} height={ARENA_SIZE} className="block" />
       </div>
+
+      {isMobile && playerConfigs.slice(0, humanCount).map((config, idx) => {
+        const positions = ['bottom-left', 'bottom-right', 'top-left', 'top-right'];
+        const pos = positions[idx];
+        const posClasses = {
+          'bottom-left': 'bottom-4 left-4',
+          'bottom-right': 'bottom-4 right-4',
+          'top-left': 'top-20 left-4',
+          'top-right': 'top-20 right-4',
+        }[pos];
+
+        return (
+          <div key={config.id} className={`fixed ${posClasses} z-50 grid grid-cols-3 gap-1 opacity-40 active:opacity-100 transition-opacity pointer-events-auto`}>
+            <div />
+            <button 
+              onPointerDown={(e) => { e.preventDefault(); handleTouch(config.id, 'up', true); }} 
+              onPointerUp={(e) => { e.preventDefault(); handleTouch(config.id, 'up', false); }}
+              onPointerLeave={(e) => { e.preventDefault(); handleTouch(config.id, 'up', false); }}
+              className="w-10 h-10 bg-zinc-800 rounded-lg flex items-center justify-center border border-zinc-700 active:bg-yellow-400 active:text-black text-xs select-none"
+            >⬆️</button>
+            <div />
+            <button 
+              onPointerDown={(e) => { e.preventDefault(); handleTouch(config.id, 'left', true); }} 
+              onPointerUp={(e) => { e.preventDefault(); handleTouch(config.id, 'left', false); }}
+              onPointerLeave={(e) => { e.preventDefault(); handleTouch(config.id, 'left', false); }}
+              className="w-10 h-10 bg-zinc-800 rounded-lg flex items-center justify-center border border-zinc-700 active:bg-yellow-400 active:text-black text-xs select-none"
+            >⬅️</button>
+            <div className="w-10 h-10 rounded-full border-2 flex items-center justify-center text-[8px] font-bold" style={{ borderColor: config.color, color: config.color }}>P{config.id}</div>
+            <button 
+              onPointerDown={(e) => { e.preventDefault(); handleTouch(config.id, 'right', true); }} 
+              onPointerUp={(e) => { e.preventDefault(); handleTouch(config.id, 'right', false); }}
+              onPointerLeave={(e) => { e.preventDefault(); handleTouch(config.id, 'right', false); }}
+              className="w-10 h-10 bg-zinc-800 rounded-lg flex items-center justify-center border border-zinc-700 active:bg-yellow-400 active:text-black text-xs select-none"
+            >➡️</button>
+            <div />
+            <button 
+              onPointerDown={(e) => { e.preventDefault(); handleTouch(config.id, 'down', true); }} 
+              onPointerUp={(e) => { e.preventDefault(); handleTouch(config.id, 'down', false); }}
+              onPointerLeave={(e) => { e.preventDefault(); handleTouch(config.id, 'down', false); }}
+              className="w-10 h-10 bg-zinc-800 rounded-lg flex items-center justify-center border border-zinc-700 active:bg-yellow-400 active:text-black text-xs select-none"
+            >⬇️</button>
+            <div />
+          </div>
+        );
+      })}
     </div>
   );
 };
