@@ -38,7 +38,19 @@ export type Player = {
 
 export type GameMode = 'SURVIVAL' | 'INFECTION';
 
-export type GameState = 'MENU' | 'PLAYING' | 'GAMEOVER' | 'LEVEL_COMPLETE';
+export type GameState = 'MENU' | 'CONFIG' | 'PLAYING' | 'GAMEOVER' | 'LEVEL_COMPLETE';
+
+export type PlayerConfig = {
+  id: number;
+  color: string;
+  label: string;
+  keys: {
+    up: string;
+    down: string;
+    left: string;
+    right: string;
+  };
+};
 
 export type Pellet = {
   id: number;
@@ -56,7 +68,7 @@ export const INFECTION_SPEED_BOOST = 1.2;
 export const ROUND_TIME = 60;
 export const MAX_LEVELS = 5;
 
-export const PLAYER_CONFIGS = [
+export const PLAYER_CONFIGS: PlayerConfig[] = [
   { id: 1, color: '#ef4444', label: 'Player 1 (Arrows)', keys: { up: 'ArrowUp', down: 'ArrowDown', left: 'ArrowLeft', right: 'ArrowRight' } },
   { id: 2, color: '#3b82f6', label: 'Player 2 (WASD)', keys: { up: 'w', down: 's', left: 'a', right: 'd' } },
   { id: 3, color: '#10b981', label: 'Player 3 (UJKH)', keys: { up: 'u', down: 'j', left: 'h', right: 'k' } },

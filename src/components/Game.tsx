@@ -11,13 +11,15 @@ import {
   Obstacle,
   GameMode,
   INFECTION_SPEED_BOOST,
-  Pellet
+  Pellet,
+  PlayerConfig
 } from '../types';
 
 interface GameProps {
   humanCount: number;
   gameMode: GameMode;
   level: number;
+  playerConfigs: PlayerConfig[];
   onGameOver: (winnerId: number | null, sessionScores: Record<number, number>) => void;
 }
 
@@ -89,7 +91,30 @@ const playFartSound = () => {
   }
 };
 
-const Game: React.FC<GameProps> = ({ humanCount, gameMode, level, onGameOver }) => {
+const playPoopSound = () => {
+  try {
+    const audioCtx = new (window.AudioContext || (window as any).webkitAudioContext)();
+    const oscillator = audioCtx.createOscillator();
+    const gainNode = audioCtx.createGain();
+
+    oscillator.type = 'square';
+    oscillator.frequency.setValueAtTime(60, audioCtx.currentTime);
+    oscillator.frequency.exponentialRampToValueAtTime(20, audioCtx.currentTime + 0.6);
+
+    gainNode.gain.setValueAtTime(0.15, audioCtx.currentTime);
+    gainNode.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.6);
+
+    oscillator.connect(gainNode);
+    gainNode.connect(audioCtx.destination);
+
+    oscillator.start();
+    oscillator.stop(audioCtx.currentTime + 0.6);
+  } catch (e) {
+    console.error("Audio error", e);
+  }
+};
+
+const Game: React.FC<GameProps> = ({ humanCount, gameMode, level, playerConfigs, onGameOver }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const requestRef = useRef<number>(null);
   const keysPressed = useRef<Set<string>>(new Set());
@@ -98,6 +123,8 @@ const Game: React.FC<GameProps> = ({ humanCount, gameMode, level, onGameOver }) 
   const [gameTime, setGameTime] = useState(ROUND_TIME);
   const [isGameStarted, setIsGameStarted] = useState(false);
   const [pellets, setPellets] = useState<Pellet[]>([]);
+  const [poopParticles, setPoopParticles] = useState<{x: number, y: number, vx: number, vy: number, life: number}[]>([]);
+  const [isPooping, setIsPooping] = useState(false);
   
   const countdownRef = useRef(3);
   const gameTimeRef = useRef(ROUND_TIME);
@@ -115,7 +142,7 @@ const Game: React.FC<GameProps> = ({ humanCount, gameMode, level, onGameOver }) 
   const [players, setPlayers] = useState<Player[]>(() => {
     // Explicitly randomize hunter
     const selectedHunterId = Math.floor(Math.random() * 5) + 1;
-    const initialPlayers = PLAYER_CONFIGS.map((config, index) => {
+    const initialPlayers: Player[] = playerConfigs.map((config, index) => {
       const id = config.id;
       const isHunter = id === selectedHunterId;
       const spawns = [
@@ -231,10 +258,23 @@ const Game: React.FC<GameProps> = ({ humanCount, gameMode, level, onGameOver }) 
       }, 1000);
     } else if (gameTime <= 0 && isGameStarted && !isGameOverRef.current) {
       // Time up! Prey wins
-      isGameOverRef.current = true;
-      const finalScores: Record<number, number> = {};
-      playersRef.current.forEach(p => finalScores[p.id] = p.score);
-      onGameOverRef.current(0, finalScores); 
+      const pigman = playersRef.current.find(p => p.id === 5);
+      const failedHunter = pigman?.role === 'HUNTER';
+      
+      if (failedHunter) {
+        setIsPooping(true);
+        setTimeout(() => {
+          isGameOverRef.current = true;
+          const finalScores: Record<number, number> = {};
+          playersRef.current.forEach(p => finalScores[p.id] = p.score);
+          onGameOverRef.current(0, finalScores); 
+        }, 3000);
+      } else {
+        isGameOverRef.current = true;
+        const finalScores: Record<number, number> = {};
+        playersRef.current.forEach(p => finalScores[p.id] = p.score);
+        onGameOverRef.current(0, finalScores); 
+      }
     }
     return () => clearTimeout(timer);
   }, [countdown, gameTime, isGameStarted]);
@@ -414,7 +454,7 @@ const Game: React.FC<GameProps> = ({ humanCount, gameMode, level, onGameOver }) 
             }
           }
         } else {
-          const config = PLAYER_CONFIGS[idx];
+          const config = playerConfigs[idx];
           if (keysPressed.current.has(config.keys.up.toLowerCase())) dy -= speed;
           if (keysPressed.current.has(config.keys.down.toLowerCase())) dy += speed;
           if (keysPressed.current.has(config.keys.left.toLowerCase())) dx -= speed;
@@ -523,6 +563,30 @@ const Game: React.FC<GameProps> = ({ humanCount, gameMode, level, onGameOver }) 
         setTimeout(() => onGameOverRef.current(firstHunter?.id || 1, finalScores), 100);
       }
 
+      // Poop animation logic
+      if (isPooping) {
+        const pigman = newPlayers.find(p => p.id === 5);
+        if (pigman) {
+          const newParticles = [...poopParticles];
+          if (Math.random() < 0.3) {
+            playPoopSound();
+            newParticles.push({
+              x: pigman.x - Math.cos(pigman.angle) * 10,
+              y: pigman.y - Math.sin(pigman.angle) * 10,
+              vx: (Math.random() - 0.5) * 2 - Math.cos(pigman.angle) * 2,
+              vy: (Math.random() - 0.5) * 2 - Math.sin(pigman.angle) * 2,
+              life: 1.0
+            });
+          }
+          setPoopParticles(newParticles.map(p => ({
+            ...p,
+            x: p.x + p.vx,
+            y: p.y + p.vy,
+            life: p.life - 0.02
+          })).filter(p => p.life > 0));
+        }
+      }
+
       return newPlayers;
     });
   };
@@ -560,6 +624,14 @@ const Game: React.FC<GameProps> = ({ humanCount, gameMode, level, onGameOver }) 
         ctx.arc(pellet.x, pellet.y, 3, 0, Math.PI * 2);
         ctx.fill();
       }
+    });
+
+    // Poop Particles
+    poopParticles.forEach(p => {
+      ctx.fillStyle = `rgba(101, 67, 33, ${p.life})`;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 4 * p.life, 0, Math.PI * 2);
+      ctx.fill();
     });
 
     // Players
@@ -632,14 +704,17 @@ const Game: React.FC<GameProps> = ({ humanCount, gameMode, level, onGameOver }) 
     // Timer
     ctx.fillStyle = gameTimeRef.current < 10 ? '#ef4444' : '#fff';
     ctx.font = 'bold 24px monospace';
-    ctx.textAlign = 'right';
-    ctx.fillText(`TIME: ${gameTimeRef.current}s`, ARENA_SIZE - 20, 40);
+    ctx.textAlign = 'center';
+    ctx.fillText(`${gameTimeRef.current}s`, ARENA_SIZE / 2, 40);
     
-    // Level Label
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.5)';
-    ctx.font = 'bold 12px sans-serif';
-    ctx.textAlign = 'left';
-    ctx.fillText(`LEVEL ${level} | ${gameMode}`, 20, 40);
+    if (isPooping) {
+      ctx.fillStyle = '#654321';
+      ctx.font = 'bold 48px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText("OH NO! PIGMAN FAILED!", ARENA_SIZE / 2, ARENA_SIZE / 2 - 50);
+      ctx.font = 'bold 24px sans-serif';
+      ctx.fillText("HE'S SO EMBARRASSED HE'S POOPING!", ARENA_SIZE / 2, ARENA_SIZE / 2);
+    }
   };
 
   const loop = () => {
@@ -659,48 +734,9 @@ const Game: React.FC<GameProps> = ({ humanCount, gameMode, level, onGameOver }) 
   }, []);
 
   return (
-    <div className="flex items-center justify-center gap-8 min-h-screen bg-zinc-950 p-4 overflow-hidden">
-      {/* Left Sidebar */}
-      <div className="flex flex-col gap-4">
-        {players.slice(0, 2).map(p => (
-          <div key={p.id} className="rotate-[-90deg] origin-center">
-            <div className={`p-3 rounded-xl border ${p.isAlive ? 'border-zinc-700 bg-zinc-900' : 'border-red-900 bg-red-950/20'} flex items-center gap-3 min-w-[180px]`}>
-              <div className="w-4 h-4 rounded-full shadow-[0_0_10px_rgba(255,255,255,0.3)]" style={{ backgroundColor: p.color }} />
-              <div className="flex flex-col">
-                <span className="text-xs font-bold text-zinc-100 uppercase tracking-wider">
-                  {p.isAI ? `AI ${p.id}` : `Player ${p.id}`}
-                </span>
-                <span className="text-[10px] font-mono text-zinc-500">
-                  SCORE: {p.score}
-                </span>
-              </div>
-            </div>
-          </div>
-        ))}
-      </div>
-
-      {/* Game Arena */}
-      <div className="relative bg-black rounded-2xl overflow-hidden shadow-[0_0_50px_rgba(0,0,0,0.5)] border-8 border-zinc-900">
+    <div className="flex flex-col items-center gap-6">
+      <div className="relative bg-black rounded-3xl overflow-hidden shadow-[0_0_80px_rgba(0,0,0,0.8)] border-[12px] border-zinc-900">
         <canvas ref={canvasRef} width={ARENA_SIZE} height={ARENA_SIZE} className="block" />
-      </div>
-
-      {/* Right Sidebar */}
-      <div className="flex flex-col gap-4">
-        {players.slice(2).map(p => (
-          <div key={p.id} className="rotate-[90deg] origin-center">
-            <div className={`p-3 rounded-xl border ${p.isAlive ? 'border-zinc-700 bg-zinc-900' : 'border-red-900 bg-red-950/20'} flex items-center gap-3 min-w-[180px]`}>
-              <div className="w-4 h-4 rounded-full shadow-[0_0_10px_rgba(255,255,255,0.3)]" style={{ backgroundColor: p.color }} />
-              <div className="flex flex-col">
-                <span className="text-xs font-bold text-zinc-100 uppercase tracking-wider">
-                  {p.isAI ? `AI ${p.id}` : `Player ${p.id}`}
-                </span>
-                <span className="text-[10px] font-mono text-zinc-500">
-                  SCORE: {p.score}
-                </span>
-              </div>
-            </div>
-          </div>
-        ))}
       </div>
     </div>
   );

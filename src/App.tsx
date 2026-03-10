@@ -2,7 +2,8 @@ import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Users, Play, Trophy, RotateCcw, Keyboard } from 'lucide-react';
 import Game from './components/Game';
-import { GameState, PLAYER_CONFIGS, GameMode } from './types';
+import { GameState, PLAYER_CONFIGS, GameMode, PlayerConfig } from './types';
+import { X } from 'lucide-react';
 
 export default function App() {
   const [gameState, setGameState] = useState<GameState>('MENU');
@@ -11,15 +12,20 @@ export default function App() {
   const [winnerId, setWinnerId] = useState<number | null>(null);
   const [gameKey, setGameKey] = useState(0);
   const [currentLevel, setCurrentLevel] = useState(1);
-  const [totalScores, setTotalScores] = useState<Record<number, number>>({ 1: 0, 2: 0, 3: 0, 4: 0 });
+  const [totalScores, setTotalScores] = useState<Record<number, number>>({ 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 });
+  const [playerConfigs, setPlayerConfigs] = useState<PlayerConfig[]>(PLAYER_CONFIGS);
 
   const startGame = (count: number) => {
     setHumanCount(count);
-    setGameState('PLAYING');
+    setGameState('CONFIG');
     setWinnerId(null);
     setGameKey(prev => prev + 1);
     setCurrentLevel(1);
-    setTotalScores({ 1: 0, 2: 0, 3: 0, 4: 0 });
+    setTotalScores({ 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 });
+  };
+
+  const startPlaying = () => {
+    setGameState('PLAYING');
   };
 
   const handleGameOver = (winner: number | null, sessionScores: Record<number, number>) => {
@@ -128,37 +134,131 @@ export default function App() {
           </motion.div>
         )}
 
+        {gameState === 'CONFIG' && (
+          <motion.div
+            key="config"
+            initial={{ opacity: 0, scale: 0.95 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={{ opacity: 0, scale: 1.05 }}
+            className="max-w-4xl w-full bg-zinc-900 border border-zinc-800 p-8 rounded-3xl space-y-8"
+          >
+            <div className="text-center space-y-2">
+              <h2 className="text-4xl font-black italic tracking-tighter uppercase text-yellow-400">Configure Players</h2>
+              <p className="text-zinc-500 font-mono text-xs uppercase tracking-widest">Set colors and controls for each player</p>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+              {playerConfigs.slice(0, humanCount).map((config, idx) => (
+                <div key={config.id} className="bg-zinc-800/50 p-6 rounded-2xl border border-zinc-700 space-y-4">
+                  <div className="flex items-center justify-between">
+                    <h3 className="font-black italic uppercase text-zinc-300">Player {config.id}</h3>
+                    <input 
+                      type="color" 
+                      value={config.color}
+                      onChange={(e) => {
+                        const newConfigs = [...playerConfigs];
+                        newConfigs[idx].color = e.target.value;
+                        setPlayerConfigs(newConfigs);
+                      }}
+                      className="w-8 h-8 rounded-lg cursor-pointer bg-transparent border-none"
+                    />
+                  </div>
+                  
+                  <div className="grid grid-cols-2 gap-4">
+                    {Object.entries(config.keys).map(([dir, key]) => (
+                      <div key={dir} className="space-y-1">
+                        <label className="text-[10px] uppercase font-bold text-zinc-500 tracking-widest">{dir}</label>
+                        <input
+                          type="text"
+                          value={key}
+                          readOnly
+                          onKeyDown={(e) => {
+                            e.preventDefault();
+                            const newConfigs = [...playerConfigs];
+                            (newConfigs[idx].keys as any)[dir] = e.key;
+                            setPlayerConfigs(newConfigs);
+                          }}
+                          className="w-full bg-zinc-900 border border-zinc-700 p-2 rounded-lg text-xs font-mono text-center focus:border-yellow-400 outline-none cursor-pointer"
+                          placeholder="Press a key..."
+                        />
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <button
+              onClick={startPlaying}
+              className="w-full bg-yellow-400 text-black font-black py-4 rounded-xl uppercase italic tracking-tighter hover:bg-yellow-300 transition-all text-xl"
+            >
+              Start Tournament
+            </button>
+          </motion.div>
+        )}
+
         {gameState === 'PLAYING' && (
           <motion.div 
             key="game"
             initial={{ opacity: 0, scale: 0.95 }}
             animate={{ opacity: 1, scale: 1 }}
             exit={{ opacity: 0, scale: 1.05 }}
-            className="w-full flex flex-col items-center"
+            className="relative w-full flex flex-col items-center"
           >
-            <div className="flex justify-between items-center mb-6 px-4 w-full max-w-[600px]">
-              <div className="flex gap-4">
-                <div className="bg-zinc-900/80 border border-zinc-800 px-4 py-2 rounded-xl">
-                  <span className="text-zinc-500 text-xs font-bold uppercase block">Level</span>
-                  <span className="text-white font-black text-xl">{currentLevel} / 5</span>
-                </div>
-                <div className="bg-zinc-900/80 border border-zinc-800 px-4 py-2 rounded-xl">
-                  <span className="text-zinc-500 text-xs font-bold uppercase block">Mode</span>
-                  <span className="text-yellow-400 font-black text-xl uppercase italic">{gameMode}</span>
-                </div>
-              </div>
-              <button
-                onClick={() => setGameState('MENU')}
-                className="bg-zinc-800 hover:bg-red-600 text-white font-bold py-2 px-4 rounded-xl transition-colors text-sm uppercase"
-              >
-                Quit Game
-              </button>
+            {/* HUD Top Left: Scores */}
+            <div className="fixed top-4 left-4 z-50 bg-zinc-900/90 border border-zinc-800 p-3 rounded-xl shadow-2xl backdrop-blur-md min-w-[140px]">
+              <table className="w-full text-[10px] font-mono uppercase tracking-tighter">
+                <thead>
+                  <tr className="text-zinc-500 border-b border-zinc-800">
+                    <th className="text-left pb-1">Player</th>
+                    <th className="text-right pb-1">Score</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {playerConfigs.map(config => (
+                    <tr key={config.id} className="text-zinc-300">
+                      <td className="py-1 flex items-center gap-2">
+                        <div className="w-2 h-2 rounded-full" style={{ backgroundColor: config.color }} />
+                        P{config.id}
+                      </td>
+                      <td className="text-right py-1 font-bold">{totalScores[config.id]}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
+
+            {/* HUD Top Right: Game Info */}
+            <div className="fixed top-4 right-16 z-50 bg-zinc-900/90 border border-zinc-800 p-3 rounded-xl shadow-2xl backdrop-blur-md">
+              <table className="text-[10px] font-mono uppercase tracking-tighter">
+                <tbody>
+                  <tr>
+                    <td className="text-zinc-500 pr-4">Level</td>
+                    <td className="text-white font-bold">{currentLevel} / 5</td>
+                  </tr>
+                  <tr>
+                    <td className="text-zinc-500 pr-4">Mode</td>
+                    <td className="text-yellow-400 font-bold italic">{gameMode}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+
+            {/* Quick Quit Button */}
+            <button
+              onClick={() => setGameState('MENU')}
+              className="fixed top-4 right-4 z-50 w-10 h-10 bg-zinc-900/90 border border-zinc-800 rounded-xl flex items-center justify-center text-zinc-500 hover:text-white hover:bg-red-600 transition-all shadow-2xl backdrop-blur-md"
+              title="Quit Game"
+            >
+              <X size={20} />
+            </button>
+
             <Game 
               key={gameKey} 
               humanCount={humanCount} 
               gameMode={gameMode} 
               level={currentLevel}
+              playerConfigs={playerConfigs}
               onGameOver={handleGameOver} 
             />
           </motion.div>
