@@ -1,0 +1,5 @@
+{
+  "name": "Pac-Man Survival Arena",
+  "description": "A 4-player survival game where you must avoid a wild Pac-Man. Play with friends or against AI.",
+  "requestFramePermissions": []
+}
